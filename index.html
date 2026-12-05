@@ -679,7 +679,7 @@ const T=D.teams,P=D.players,AR=D.arenas,G=D.games;
 /* the players' names (minors) and the players to watch: people.json, after the page opens, never for a search engine's
    robot (the page stays indexed without a name). Then the pages that show them are drawn again. */
 const BOT=/bot|crawl|spider|slurp|google-|bingpreview|lighthouse|facebookexternalhit|embedly|preview/i.test(navigator.userAgent||'');
-if(!BOT)fetch('people.json?v=9bed592673c2').then(r=>r.json()).then(j=>{
+if(!BOT)fetch('people.json?v=535175e54e49').then(r=>r.json()).then(j=>{
   ALL.cats.forEach(c=>{const x=j[c.key];if(x){Object.assign(c.players,x.players);c.watch=x.watch}});
   if(/^#(game-|team-|stats|mine)/.test(location.hash))route(true)}).catch(()=>{});
 /* Spordle's own state wins over the schedule: g.live ({period,lastEventAt}) is set while a game is on, g.endedAt once it is
@@ -910,9 +910,9 @@ function phParse(ph){
   if(!ph)return null;let m;
   if(m=ph.match(/GAGNAN\w*\s+(?:(?:DU\s+)?(?:MATCH|JOUTE|PARTIE)\s+)?(?:#|G)?\s*(\d+)/i)||/FINAL|GAGNAN/i.test(ph)&&(m=ph.match(/#(\d+)/)))return{n:+m[1]};
   if(m=ph.match(/(\d+)\s*\D{0,3}\s+POSITION\s+(?:DU\s+|DE\s+LA\s+)?(?:POOL|GROUPE|DIVISION|POULE)\s+(\S+)/i)||(m=ph.match(/(\d)\D*?\s+Division\s+(\S+)/i)))
-    return{k:+m[1],di:divOf(m[2])};
-  if(m=ph.match(/(?:GROUPE|POOL|POULE|DIVISION)\s+(\S+)\s*-\s*POSITION\s+(\d+)/i))return{k:+m[2],di:divOf(m[1])};
-  if(m=ph.match(/^\s*(\S+)\s+(\d)\s*[eE]\b/)){const k=ORDW.findIndex(r=>r.test(m[1]))+1;if(k)return{k,di:+m[2]-1<DIVS.length&&DIVS[0]?+m[2]-1:-1}}
+    return{k:+m[1],di:divOf(m[2]),g:m[2].toUpperCase()};
+  if(m=ph.match(/(?:GROUPE|POOL|POULE|DIVISION)\s+(\S+)\s*-\s*POSITION\s+(\d+)/i))return{k:+m[2],di:divOf(m[1]),g:m[1].toUpperCase()};
+  if(m=ph.match(/^\s*(\S+)\s+(\d)\s*[eE]\b/)){const k=ORDW.findIndex(r=>r.test(m[1]))+1;if(k)return{k,di:+m[2]-1<DIVS.length&&DIVS[0]?+m[2]-1:-1,g:m[2]}}
   if(m=ph.match(/(\d+)\D{0,4}\s+(?:position|place)\b/i)||(m=ph.match(/(\d)\D*?\s+APR[ÈE]S/i)))return{k:+m[1]};
   return null;
 }
@@ -1131,6 +1131,14 @@ function predModel(useResults,before,quick){
   const pois=l=>{const L=Math.exp(-l);let k=0,p=1;do{k++;p*=rnd()}while(p>L);return k-1};
   const C={};ids.forEach(id=>C[id]={semi:0,fin:0,win:0,pts:0,rk:0});const SIMS=4000,cut4=[],KOG=G.filter(isKO).sort((a,b)=>a.n-b.n);
   const PS={};KOG.forEach(g=>{PS[g.hp]=phParse(g.hp);PS[g.ap]=phParse(g.ap)});
+  /* playoffs that name pools the data does not have (Spordle's "1ère position du groupe B2" with no pool in the
+     schedule): the pools are the groups of teams that play each other in the round robin. Which one is "B1" is not
+     known, so each simulation draws it at random (with crossed semifinals, 1st B1 vs 2nd B2, the odds do not depend on it). */
+  const GN=[...new Set(Object.values(PS).filter(x=>x&&x.di===-1&&x.g).map(x=>x.g))].sort();let GC=null;
+  if(GN.length>1){const up={},f=x=>up[x]===x?x:(up[x]=f(up[x]));
+    pool.forEach(g=>{if(!g.home||!g.away)return;up[g.home]??=g.home;up[g.away]??=g.away;up[f(g.home)]=f(g.away)});
+    const cc={};Object.keys(up).forEach(id=>(cc[f(id)]??=new Set()).add(id));
+    if(Object.keys(cc).length===GN.length)GC=Object.values(cc)}
   const ko=(g,R,h,a)=>{if(useResults&&g&&played(g)&&g.score.home!==g.score.away)return g.score.home>g.score.away?h:a;
     const[lh,la]=lamOf(R,h,a),x=pois(lh),y=pois(la);if(x!==y)return x>y?h:a;return rnd()<1/(1+Math.exp(-.9*(R[h]-R[a])))?h:a};
   for(let n=0;n<SIMS;n++){
@@ -1142,8 +1150,9 @@ function predModel(useResults,before,quick){
     const ord=Object.values(T).sort((x,y)=>y.pts-x.pts||y.w-x.w||x.ga-y.ga||y.gf-x.gf||x.r-y.r);
     const ordD=DIVS.map(dv=>ord.filter(x=>inDiv(x.id,dv)));
     ord.forEach((x,i)=>{C[x.id].pts+=x.pts;C[x.id].rk+=(DIVS.length>1?ordD[DIVS.indexOf(D.div[x.id])].indexOf(x):i)+1});
-    if(DIVS.length===1)cut4.push(ord[3].pts);
-    const W={},res=ph=>{const sp=PS[ph];if(!sp||sp.di===-1)return null;if(sp.n)return W[sp.n];const x=(sp.di!=null?ordD[sp.di]:ord)[sp.k-1];return x?x.id:null};
+    if(DIVS.length===1&&!GC)cut4.push(ord[3].pts);
+    let GM=null;if(GC){const sh=[...GC];for(let i=sh.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[sh[i],sh[j]]=[sh[j],sh[i]]}GM=Object.fromEntries(GN.map((g,i)=>[g,sh[i]]))}
+    const W={},res=ph=>{const sp=PS[ph];if(!sp)return null;if(sp.di===-1){const c=GM&&GM[sp.g];if(!c)return null;const x=ord.filter(y=>c.has(y.id))[sp.k-1];return x?x.id:null}if(sp.n)return W[sp.n];const x=(sp.di!=null?ordD[sp.di]:ord)[sp.k-1];return x?x.id:null};
     KOG.forEach(g=>{const h=g.home||res(g.hp),a=g.away||res(g.ap);if(!h||!a)return;const r=roundOf(g);
       if(r==='semi'){C[h].semi++;C[a].semi++}if(r==='final'){C[h].fin++;C[a].fin++}
       const w=ko(g,R,h,a);W[g.n]=w;if(r==='final')C[w].win++});
@@ -1653,7 +1662,7 @@ addEventListener('hashchange',()=>route());route();hsTip();
    to the foreground, version.json (fetched past every cache) says which build is online; if it is not this one, the
    page reloads at a new URL (?b=<build>, which no cache holds) and keeps its category, page (the #hash) and language.
    A build already tried once in this tab is not retried, so a cache that still serves the old page cannot loop. */
-const BUILD='65c2347b103f';
+const BUILD='7295bbcb43a1';
 let lastCheck=0;
 async function checkBuild(){
   if(Date.now()-lastCheck<30000)return;
